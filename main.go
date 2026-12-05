@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 // Repuesto modela los datos de control de almacén automotriz
@@ -48,26 +50,120 @@ var inventarioRepuestos = []Repuesto{
 	},
 }
 
-// obtenerRecursos maneja las peticiones GET en /recursos
-func obtenerRecursos(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Método no permitido. Use GET.", http.StatusMethodNotAllowed)
+var siguienteID = 5
+
+func responderJSON(w http.ResponseWriter, codigo int, datos interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(codigo)
+	if err := json.NewEncoder(w).Encode(datos); err != nil {
+		log.Println("Error al codificar respuesta JSON:", err)
+	}
+}
+
+func buscarIndicePorID(id int) int {
+	for i, item := range inventarioRepuestos {
+		if item.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// manejarRecursos gestiona GET y POST en /recursos
+func manejarRecursos(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		responderJSON(w, http.StatusOK, inventarioRepuestos)
+
+	case http.MethodPost:
+		var nuevo Repuesto
+		err := json.NewDecoder(r.Body).Decode(&nuevo)
+		if err != nil {
+			responderJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "JSON mal formado en la petición",
+			})
+			return
+		}
+
+		nuevo.ID = siguienteID
+		siguienteID++
+		inventarioRepuestos = append(inventarioRepuestos, nuevo)
+
+		responderJSON(w, http.StatusCreated, nuevo)
+
+	default:
+		responderJSON(w, http.StatusMethodNotAllowed, map[string]string{
+			"error": "Método no permitido. Use GET o POST.",
+		})
+	}
+}
+
+// manejarRecursoPorID gestiona GET, PUT y DELETE en /recursos/{id}
+func manejarRecursoPorID(w http.ResponseWriter, r *http.Request) {
+	idStr := strings.TrimPrefix(r.URL.Path, "/recursos/")
+	if idStr == "" || strings.Contains(idStr, "/") {
+		responderJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "Debe indicar un ID válido en la ruta",
+		})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		responderJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "El ID debe ser un número entero positivo",
+		})
+		return
+	}
 
-	if err := json.NewEncoder(w).Encode(inventarioRepuestos); err != nil {
-		http.Error(w, "Error al serializar los datos a JSON", http.StatusInternalServerError)
+	indice := buscarIndicePorID(id)
+	if indice == -1 {
+		responderJSON(w, http.StatusNotFound, map[string]string{
+			"error": "Repuesto no encontrado",
+		})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		responderJSON(w, http.StatusOK, inventarioRepuestos[indice])
+
+	case http.MethodPut:
+		var actualizado Repuesto
+		err := json.NewDecoder(r.Body).Decode(&actualizado)
+		if err != nil {
+			responderJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "JSON mal formado en la petición",
+			})
+			return
+		}
+
+		actualizado.ID = id
+		inventarioRepuestos[indice] = actualizado
+
+		responderJSON(w, http.StatusOK, actualizado)
+
+	case http.MethodDelete:
+		inventarioRepuestos = append(inventarioRepuestos[:indice], inventarioRepuestos[indice+1:]...)
+		responderJSON(w, http.StatusOK, map[string]string{
+			"mensaje": "Repuesto eliminado correctamente",
+		})
+
+	default:
+		responderJSON(w, http.StatusMethodNotAllowed, map[string]string{
+			"error": "Método no permitido. Use GET, PUT o DELETE.",
+		})
 	}
 }
 
 func main() {
-	http.HandleFunc("/recursos", obtenerRecursos)
+	http.HandleFunc("/recursos", manejarRecursos)
+	http.HandleFunc("/recursos/", manejarRecursoPorID)
 
 	fmt.Println("Servidor HTTP iniciado en http://localhost:8080")
-	fmt.Println("Endpoint disponible: http://localhost:8080/recursos")
+	fmt.Println("Endpoints disponibles:")
+	fmt.Println("  GET / POST        -> http://localhost:8080/recursos")
+	fmt.Println("  GET / PUT / DELETE -> http://localhost:8080/recursos/{id}")
 
 	log.Fatal(http.ListenAndServe(":8080", nil))
 }
